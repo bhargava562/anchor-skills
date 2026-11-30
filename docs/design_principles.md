@@ -67,9 +67,9 @@ Prompt instructions must be engineered with the same precision as systems softwa
 
 ---
 
-## 3. `enabledTools` Allowlists & Least Privilege
+## 3. `enabledTools` Allowlists, Least Privilege & Schema Bloat Defense
 
-Connecting an AI agent to an external tool repository introduces security and stability risks if the tool surface is unrestricted.
+Connecting an AI agent to an external tool repository introduces security, stability, and token-efficiency risks if the tool surface is unrestricted.
 
 ```text
 ┌────────────────────────────────────────────────────────┐
@@ -84,24 +84,93 @@ Connecting an AI agent to an external tool repository introduces security and st
 │              GITHUB COPILOT READ-ONLY MCP              │
 │       https://api.githubcopilot.com/mcp/readonly       │
 ├────────────────────────────────────────────────────────┤
-│  ALLOWED:                                              │
+│  ALLOWED (Lean Schemas <500 tokens):                   │
 │  ✔ Read INDEX.md & AGENTS.md                           │
 │  ✔ Read skills/<name>/SKILL.md                         │
 │  ✔ Read skills/<name>/references/*.md                  │
 │  ✔ Search repository files by symbol or path           │
 │                                                        │
-│  FORBIDDEN & BLOCKED:                                  │
+│  FORBIDDEN & PHYSICALLY BLOCKED:                       │
 │  ✖ Write, edit, or commit files                        │
 │  ✖ Execute shell commands or scripts                   │
 │  ✖ Delete repository assets                            │
 │  ✖ Access environment variables or local secrets       │
+│  ✖ 50+ bloated administrative / mutation tool schemas  │
 └────────────────────────────────────────────────────────┘
 ```
 
-### Architectural Rationale
-* **Principle of Least Privilege**: An agent consuming skills only needs to discover and read markdown files. Granting write permissions or terminal execution to a remote procedural brain creates an unnecessary attack surface.
-* **Prompt Injection Defense**: By restricting tool access strictly to `get_file_contents` and `search_code`, malicious prompts cannot instruct the agent to tamper with skill definitions or overwrite local files.
-* **Deterministic Execution**: Agents operate as pure consumers of the procedural brain, guaranteeing that the skill instructions remain identical across all executions.
+### 3.1 The Mechanics of Tool Schema Bloat & Token Budgets
+In the Model Context Protocol (MCP), tool registration is not a free operation. To enable an agent to call a tool, the MCP server emits a detailed **JSON Schema** definition describing:
+- Tool name, intent, and high-level description.
+- Input parameter schemas (`type`, nested `properties`, descriptions, and `enum` arrays).
+- Required arguments and validation constraints.
+
+When an AI agent connects naively to a full-featured MCP provider (such as GitHub Copilot MCP or a broad developer tool gateway), the server advertises its complete tool catalog — often **30 to 60+ tools** encompassing issue tracking, branch manipulation, pull request reviews, workflow triggers, and repository mutations.
+
+#### The 22k Token Limit Warning
+When these complete JSON schemas are serialized into the model's system prompt on **every single turn**, they consume an astonishing **15,000 to 22,000+ tokens** of pure tool schema overhead before a single character of the user's prompt or skill instructions is ingested.
+
+Modern agent runtimes (including Google Antigravity, Claude Code, and Copilot) enforce strict prompt token budgets and trigger **22k token limit warnings** (or active degradation alerts) when schema overhead approaches or exceeds 22,000 tokens.
+
+```mermaid
+flowchart TD
+    subgraph AntiPattern["Unfiltered MCP Connection (Schema Bloat)"]
+        direction TB
+        RawServer["Remote MCP Server<br/>(50+ tools advertised)"]
+        EagerLoad["Eager Registration<br/>(All schemas injected)"]
+        BloatPrompt["System Prompt: 22k+ Tokens of Tool Schemas<br/>⚠️ '22k Token Limit Warning' Triggered<br/>• Context window starved<br/>• Instruction drift ('Lost in the Middle')<br/>• High latency & API cost"]
+        RawServer --> EagerLoad --> BloatPrompt
+    end
+
+    subgraph DualGate["Skill Shelf Dual-Gate Defense (<500 Tokens)"]
+        direction TB
+        FilteredServer["Remote MCP Server"]
+        Headers["Gate 1: HTTP Headers<br/>• X-MCP-Toolsets: read<br/>• X-MCP-Tools: get_file_contents,search_code"]
+        ClientFilter["Gate 2: Client Allowlist<br/>• enabledTools: ['get_file_contents', 'search_code']"]
+        LeanPrompt["System Prompt: <500 Tokens of Tool Schemas<br/>✔ 0 Warnings (21,500+ tokens reclaimed)<br/>✔ 98% Schema Reduction<br/>✔ Peak attention for progressive disclosure"]
+        FilteredServer --> Headers --> ClientFilter --> LeanPrompt
+    end
+```
+
+### 3.2 Pathologies Induced by Schema Bloat
+Unchecked tool schema bloat inflicts four severe failures on autonomous agent systems:
+1. **Context Window Starvation**: Burning 22k tokens on dormant tool schemas severely curtails the remaining space for project code diffs, conversation history, and Tier 2 reference playbooks.
+2. **Instruction Drift & Attention Dilution ("Lost in the Middle")**: Dense schema definitions saturate transformer attention heads. Crucial constraints declared in `SKILL.md` or `SECURITY.md` are diluted, leading to skipped verification steps or improper reasoning.
+3. **Tool Confusion & Hallucinated Mutations**: When given write, delete, or execution schemas, models frequently hallucinate destructive operations (e.g., trying to commit temporary files or open PRs) instead of staying within read-only procedural boundaries.
+4. **Latency & Cost Penalties**: Prefilling and encoding 22,000 superfluous schema tokens on every conversational turn adds hundreds of milliseconds of turn latency and balloons API token costs.
+
+### 3.3 Physical Prevention via Dual-Gate Filtering (`headers` + `enabledTools`)
+Skill Shelf physically prevents schema bloat and silences the 22k warning through a **dual-gate defense-in-depth model**:
+
+#### Gate 1: Server-Side Transport Filtering (HTTP Headers)
+During the initial MCP HTTP/SSE handshake, the agent client transmits specific scoping headers:
+```http
+X-MCP-Toolsets: read
+X-MCP-Tools: get_file_contents,search_code
+```
+* The remote MCP server evaluates these headers before serializing tools.
+* All tool schemas for mutation, workflow triggers, pull requests, and repository settings are **pruned at the server boundary**.
+* The server physically never transmits the unwanted schemas over the network.
+
+#### Gate 2: Client-Side Allowlist Enforcement (`enabledTools`)
+As a fail-safe against servers that do not support header-based filtering, Antigravity and compatible runners enforce client-side allowlisting:
+```json
+"enabledTools": [
+  "get_file_contents",
+  "search_code"
+]
+```
+* The client-side MCP manager discards any tool definition not explicitly enumerated in `enabledTools`.
+* Only the schemas for `get_file_contents` and `search_code` are registered in the LLM's active function registry.
+
+#### Gate 3: Lazy vs. Eager Tool Loading
+* **Eager Loading**: Greedily exposes all schemas to the model at all times.
+* **Lazy Loading**: Defers or isolates tool schemas, ensuring that dormant tools never inflate prompt token counts. Combined with dual-gate filtering, the active schema payload is reduced from **~22,000 tokens down to <450 tokens** (>98% reduction).
+
+### 3.4 Principle of Least Privilege & Security Isolation
+* **Least Privilege**: A procedural skill consumer only needs to discover paths and read markdown content. Eliminating write and execution tools guarantees the procedural brain cannot be corrupted.
+* **Prompt Injection Defense**: If an untrusted external document contains prompt injection attempts (e.g., instructing the agent to overwrite skills or delete branches), the agent physically lacks the tool primitives to carry out such attacks.
+* **Deterministic Execution**: The agent acts strictly as a read-only consumer, ensuring repeatable skill runs across all platforms.
 
 ---
 

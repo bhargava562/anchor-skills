@@ -5,11 +5,11 @@
 
 ---
 
-## 1. The Dual-Brain "USB-C" Model
+## 1. The Dual-Brain & USB Skills Workflow
 
 Modern AI agents perform best when **declarative memory** (what is true about you or your company) is cleanly separated from **procedural memory** (how work should be executed).
 
-Anchor Skills (`skill-shelf`) implements the **USB-C Model**: a universal, read-only procedural drive that attaches to any agent environment without custom servers or vendor lock-in:
+Anchor Skills (`skill-shelf`) implements the **USB Skills Workflow**: a universal, read-only procedural drive that attaches to any agent environment without custom servers or vendor lock-in:
 
 ```text
                ┌────────────────────────────────────────────────────────┐
@@ -30,7 +30,8 @@ Anchor Skills (`skill-shelf`) implements the **USB-C Model**: a universal, read-
 │   Discovers intent via INDEX.md -> Ingests SKILL.md (<120 lines) -> Executes     │
 └─────────────────────────────────────────▲────────────────────────────────────────┘
                                           │
-                                    "Plug-in" (Local FS / Copilot MCP)
+                           USB Skills Read-Only Connection
+                         (Local FS / Copilot Read-Only MCP)
                                           │
                ┌──────────────────────────┴─────────────────────────────┐
                │             GITHUB FUNCTIONAL BRAIN                    │
@@ -41,6 +42,23 @@ Anchor Skills (`skill-shelf`) implements the **USB-C Model**: a universal, read-
                │  URL: https://api.githubcopilot.com/mcp/readonly       │
                └────────────────────────────────────────────────────────┘
 ```
+
+### The 4 Pillars of the USB Skills Workflow
+
+1. **Read-Only MCP Connection**:
+   - The functional brain connects as an immutable drive using strict read-only primitives (`get_file_contents`, `search_code`).
+   - Dual-gate filtering (`headers` + `enabledTools`) suppresses unnecessary tool definitions, cutting schema footprint from ~22,000 tokens to <500 tokens and eliminating 22k token limit warnings.
+2. **On-Demand Progressive Disclosure**:
+   - `INDEX.md` routes intent to the right directory.
+   - `SKILL.md` (<120 lines) establishes the execution contract and pipeline.
+   - Deep heuristics, rubrics, and templates (`references/*.md`) are fetched Just-In-Time (JIT) only when an active step demands them, keeping LLM attention sharp.
+3. **Strict Human-in-the-Loop Action Gates**:
+   - All agent operations are governed by the 3-Tier Action Gate defined in [`SECURITY.md`](SECURITY.md).
+   - Tier 3 operations (`git push`, file deletions, package installations, outbound network mutations, modifying governance files) strictly halt execution and require explicit interactive human sign-off.
+4. **Zero Secrets in Repo**:
+   - Absolute zero credentials, private tokens, or personal PII are committed to git.
+   - Personal context lives in the Notion Declarative Brain; procedural SOPs live in the GitHub Functional Brain.
+   - Credentials are injected exclusively at runtime via environment variables (`${GITHUB_TOKEN}`, `${NOTION_API_KEY}`).
 
 ### Key Principles of the Dual-Brain Architecture
 1. **Passive & Zero-Server**: Neither brain requires a proprietary hosting daemon, Python backend, or custom vector database. They are standard markdown files exposed via native tools or standardized remote HTTP MCP endpoints.
@@ -176,11 +194,34 @@ Output files are generated in `dist/<skill-name>-bundled.md`.
 Connect agents to the Dual-Brain using native cloud MCP endpoints:
 
 * **GitHub Functional Brain**:
-  - URL: `https://api.githubcopilot.com/mcp/readonly`
+  - Endpoint: `https://api.githubcopilot.com/mcp/readonly` (`serverUrl` / `url`)
   - Read-Only Tools: `get_file_contents`, `search_code`
+  - Headers: `Authorization: Bearer ${GITHUB_TOKEN}`, `X-MCP-Toolsets: read`, `X-MCP-Tools: get_file_contents,search_code`
+  - Allowlist: `enabledTools: ["get_file_contents", "search_code"]`
 * **Notion Declarative Brain**:
-  - URL: `https://mcp.notion.com/mcp`
-  - Auth: Standard OAuth 2.0
+  - Endpoint: `https://mcp.notion.com/mcp`
+  - Auth: Standard OAuth 2.0 / Bearer Token
+
+#### Example Antigravity Remote Config (`~/.gemini/config/mcp_config.json` or `.agents/mcp_config.json`):
+```json
+{
+  "mcpServers": {
+    "github-copilot-readonly": {
+      "serverUrl": "https://api.githubcopilot.com/mcp/readonly",
+      "url": "https://api.githubcopilot.com/mcp/readonly",
+      "headers": {
+        "Authorization": "Bearer ${GITHUB_TOKEN}",
+        "X-MCP-Toolsets": "read",
+        "X-MCP-Tools": "get_file_contents,search_code"
+      },
+      "enabledTools": [
+        "get_file_contents",
+        "search_code"
+      ]
+    }
+  }
+}
+```
 
 ### 6.2 Local Filesystem Configuration
 When running locally, expose `skill-shelf` via filesystem MCP or native workspace mounting:
@@ -215,9 +256,11 @@ Detailed step-by-step setup guides for all runtimes (including Antigravity, Clau
 
 ## 7. Governance & Contribution Rules
 
-All contributors and AI agents must follow the governance rules documented in [`AGENTS.md`](AGENTS.md):
+All contributors and AI agents must follow the governance rules documented in [`AGENTS.md`](AGENTS.md) and security invariants in [`SECURITY.md`](SECURITY.md):
+- **USB Skills Workflow**: Read-only procedural access, on-demand progressive disclosure, strict Tier 3 action gates, zero secrets.
 - **Name Invariant**: Skill folder name must match frontmatter `name` (lowercase-hyphenated).
 - **Line Limit**: `<120 lines` for new `SKILL.md` files (legacy exemption for `english-writing`).
 - **Base + Overrides**: Never modify canonical workflows for local quirks; use `overrides.md`.
 - **Zero Bio & Zero Secrets**: Never commit personal PII, credentials, or proprietary API keys.
-- **Verification**: All PRs must pass `python scripts/validate_skills.py`.
+- **3-Tier Action Gate**: Tier 3 actions (git push, file deletions, package installation, network mutations, modifying governance) require explicit interactive human approval.
+- **Mandatory Pre-Completion Gate**: All tasks and PRs must achieve exit code 0 on `python scripts/security_audit.py` and `python scripts/validate_skills.py`.

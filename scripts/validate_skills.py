@@ -8,8 +8,7 @@ Checks:
    - 'name' field present, lowercase hyphenated, exactly matching folder name.
    - 'description' field present, non-empty, and <= 1024 characters.
 2. SKILL.md line count constraints:
-   - < 120 lines for all new skills.
-   - <= 500 lines for legacy english-writing.
+   - strictly < 120 lines for all skills (including english-writing).
 3. Relative link integrity:
    - All relative links and images in SKILL.md, references/*.md, assets/*.md,
      and overrides.md resolve to existing files.
@@ -39,9 +38,7 @@ MD_LINK_PATTERN = re.compile(
     r"!?\[([^\]]*)\]\((<?)([^\)\s>]+)(>?)(?:\s+[\"'][^\"']*[\"'])?\)"
 )
 
-LEGACY_SKILLS = {"english-writing"}
-LEGACY_LINE_LIMIT = 500
-NEW_SKILL_LINE_LIMIT = 120  # strictly < 120 lines (i.e. <= 119)
+SKILL_LINE_LIMIT = 120  # strictly < 120 lines (i.e. <= 119) across all skills
 MAX_DESCRIPTION_LENGTH = 1024
 
 
@@ -199,17 +196,11 @@ def validate_skill(skill_dir: Path, repo_root: Path) -> tuple[bool, list[str], l
     lines = content.splitlines()
     line_count = len(lines)
 
-    # 3. Line count limit
-    if skill_name in LEGACY_SKILLS:
-        if line_count > LEGACY_LINE_LIMIT:
-            errors.append(
-                f"Legacy skill '{skill_name}' SKILL.md has {line_count} lines (must be <= {LEGACY_LINE_LIMIT})."
-            )
-    else:
-        if line_count >= NEW_SKILL_LINE_LIMIT:
-            errors.append(
-                f"New skill '{skill_name}' SKILL.md has {line_count} lines (strict limit: < {NEW_SKILL_LINE_LIMIT} lines)."
-            )
+    # 3. Line count limit (< 120 lines across all skills)
+    if line_count >= SKILL_LINE_LIMIT:
+        errors.append(
+            f"Skill '{skill_name}' SKILL.md has {line_count} lines (strict limit: < {SKILL_LINE_LIMIT} lines)."
+        )
 
     # 4. YAML Frontmatter check
     fm, body, fm_lines = parse_frontmatter(content)
@@ -298,8 +289,7 @@ def main() -> int:
         if skill_md.is_file():
             try:
                 line_count = len(skill_md.read_text(encoding="utf-8").splitlines())
-                limit_str = f"<= {LEGACY_LINE_LIMIT}" if skill_name in LEGACY_SKILLS else f"< {NEW_SKILL_LINE_LIMIT}"
-                line_info = f"({line_count} lines, limit: {limit_str})"
+                line_info = f"({line_count} lines, limit: < {SKILL_LINE_LIMIT})"
             except Exception:
                 pass
 

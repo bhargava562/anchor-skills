@@ -34,3 +34,6 @@ jobs:
 
       - name: Run Skills Bundling
         run: python scripts/bundle_skills.py
+
+      - name: Run End-to-End Test Suite (Whitebox & Blackbox)
+        run: python tests/test_e2e.py

@@ -22,9 +22,9 @@ Before executing any multi-step task, planning implementation, or modifying repo
 
 ---
 
-## 1. Core Architectural Model: Dual-Brain & Progressive Disclosure
+## 1. Core Architectural Model: Dual-Brain & USB Skills Workflow
 
-`skill-shelf` operates as the **Functional Brain (Procedural Memory)** in a decoupled Dual-Brain architecture:
+`skill-shelf` operates as the **Functional Brain (Procedural Memory)** in a decoupled Dual-Brain architecture, implementing the **USB Skills Workflow**:
 
 1. **Notion Brain (Declarative Memory)**: "What is true about the user/organization?" Houses personal facts, career history, active projects, and credentials. Queried dynamically via Notion MCP (`https://mcp.notion.com/mcp`).
 2. **GitHub Skill Shelf (Procedural Memory)**: "How should tasks be performed?" Houses portable, provider-independent, deterministic skill workflows. Queried dynamically via GitHub MCP (`https://api.githubcopilot.com/mcp/readonly`) or local filesystem.
@@ -45,6 +45,12 @@ Before executing any multi-step task, planning implementation, or modifying repo
                        │ Antigravity / Claude / Hermes │
                        └───────────────────────────────┘
 ```
+
+### The 4 Pillars of the USB Skills Workflow
+* **Pillar 1: Read-Only MCP Connection**: Procedural memory is an immutable drive. Agents connect strictly via read-only primitives (`get_file_contents`, `search_code`) with dual-gate filtering (`headers` + `enabledTools`) to prevent 22k token schema bloat.
+* **Pillar 2: On-Demand Progressive Disclosure**: High-density manifests (`INDEX.md`, `SKILL.md` <120 lines) govern routing and contracts. Deep reference playbooks (`references/*.md`) are retrieved Just-In-Time only during steps requiring them.
+* **Pillar 3: Strict Human-in-the-Loop Action Gates**: Non-negotiable 3-tier action gate. All Tier 3 operations (`git push`, file deletions, package installation, network mutations, modifying governance) must halt and require explicit human confirmation.
+* **Pillar 4: Zero Secrets in Repo**: Absolute zero private keys, tokens, or personal PII in repository files. Declarative facts stay in Notion; credentials are injected via runtime environment variables.
 
 ---
 
@@ -118,10 +124,14 @@ Example `overrides.md`:
 - **Zero Secrets**: Absolutely no API keys, credentials, tokens, cookies, or secrets may be committed.
 - **Provider Agnosticism**: Skill instructions must remain vendor-independent. Do not bind core workflows to proprietary vendor APIs or private endpoints.
 
-### 5.2 Read-Only Tool Allowlist Boundary
+### 5.2 Read-Only Tool Allowlist Boundary & Schema Bloat Defense
 When exposing `skill-shelf` to agents via MCP (e.g., GitHub Copilot MCP or local filesystem MCP):
-- Only allow read-only access primitives: `get_file_contents`, `search_code`, `read_resource`.
-- Agents must never have arbitrary write access to the skills repository during execution runs. Modifications must occur through deliberate developer tooling or version-controlled PRs.
+- **Read-Only Primitives**: Expose only `get_file_contents`, `search_code`, and `read_resource`.
+- **Dual-Gate Schema Defense**:
+  - Enforce client-side allowlist: `enabledTools: ["get_file_contents", "search_code"]`.
+  - Enforce server-side transport headers: `X-MCP-Toolsets: read` and `X-MCP-Tools: get_file_contents,search_code`.
+  - Physically suppress extraneous tool schemas, dropping schema overhead from ~22,000 tokens to <500 tokens and eliminating 22k token limit warnings.
+- **Write Prohibition**: Agents must never have arbitrary write access to the skills repository during execution runs. Modifications must occur through deliberate developer tooling or version-controlled PRs with human review.
 
 ### 5.3 Filesystem Boundary & Prohibited Paths
 Agents must operate strictly within the repository workspace. Any inspection, access, reading, or exfiltration of files outside the active workspace—specifically:
